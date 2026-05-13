@@ -1,0 +1,186 @@
+################################################################################
+# GitHub Actions — Terraform Apply (ordered deployment pipeline)
+# Runs on: push to main (after PR merge)
+# Deployment order enforces dependency chain:
+#   1. management-groups
+#   2. policy (depends on MGs)
+#   3. management + connectivity (parallel — no dependency)
+#   4. identity (depends on connectivity for vWAN hub ID)
+#   5. landing-zones (depends on all platform layers)
+################################################################################
+
+name: Terraform Apply
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "platform/**"
+      - "landing-zones/**"
+      - "modules/**"
+
+  workflow_dispatch:
+    inputs:
+      layer:
+        description: "Deploy specific layer only (leave empty for full deploy)"
+        required: false
+        type: choice
+        options:
+          - ""
+          - platform/management-groups
+          - platform/policy
+          - platform/management
+          - platform/connectivity
+          - platform/identity
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  TF_VERSION: "1.9.8"
+  ARM_CLIENT_ID: ${{ secrets.ALZ_SP_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ secrets.MANAGEMENT_SUBSCRIPTION_ID }}
+  ARM_USE_OIDC: "true"
+  TF_BACKEND_STORAGE_ACCOUNT: ${{ secrets.TF_BACKEND_STORAGE_ACCOUNT }}
+  TF_BACKEND_RG: "dey-plt-neu-rg-tfstate-01"
+
+jobs:
+  # ── Layer 1: Management Groups ──────────────────────────────────────────────
+  apply-management-groups:
+    name: "Apply — Management Groups"
+    runs-on: ubuntu-latest
+    environment: platform-production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ env.ARM_CLIENT_ID }}
+          tenant-id: ${{ env.ARM_TENANT_ID }}
+          subscription-id: ${{ env.ARM_SUBSCRIPTION_ID }}
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_version: "${{ env.TF_VERSION }}" }
+
+      - name: Init & Apply
+        working-directory: platform/management-groups
+        run: |
+          terraform init \
+            -backend-config="storage_account_name=${TF_BACKEND_STORAGE_ACCOUNT}" \
+            -backend-config="resource_group_name=${TF_BACKEND_RG}"
+          terraform apply -auto-approve \
+            -var="tfstate_storage_account_name=${TF_BACKEND_STORAGE_ACCOUNT}"
+
+  # ── Layer 2: Policy ─────────────────────────────────────────────────────────
+  apply-policy:
+    name: "Apply — Policy"
+    runs-on: ubuntu-latest
+    environment: platform-production
+    needs: apply-management-groups
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ env.ARM_CLIENT_ID }}
+          tenant-id: ${{ env.ARM_TENANT_ID }}
+          subscription-id: ${{ env.ARM_SUBSCRIPTION_ID }}
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_version: "${{ env.TF_VERSION }}" }
+
+      - name: Init & Apply
+        working-directory: platform/policy
+        run: |
+          terraform init \
+            -backend-config="storage_account_name=${TF_BACKEND_STORAGE_ACCOUNT}" \
+            -backend-config="resource_group_name=${TF_BACKEND_RG}"
+          terraform apply -auto-approve \
+            -var="tfstate_storage_account_name=${TF_BACKEND_STORAGE_ACCOUNT}" \
+            -var="management_subscription_id=${ARM_SUBSCRIPTION_ID}" \
+            -var="alz_platform_sp_object_id=${{ secrets.ALZ_SP_OBJECT_ID }}"
+
+  # ── Layer 3a: Management (parallel) ─────────────────────────────────────────
+  apply-management:
+    name: "Apply — Management"
+    runs-on: ubuntu-latest
+    environment: platform-production
+    needs: apply-policy
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ env.ARM_CLIENT_ID }}
+          tenant-id: ${{ env.ARM_TENANT_ID }}
+          subscription-id: ${{ env.ARM_SUBSCRIPTION_ID }}
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_version: "${{ env.TF_VERSION }}" }
+
+      - name: Init & Apply
+        working-directory: platform/management
+        run: |
+          terraform init \
+            -backend-config="storage_account_name=${TF_BACKEND_STORAGE_ACCOUNT}" \
+            -backend-config="resource_group_name=${TF_BACKEND_RG}"
+          terraform apply -auto-approve \
+            -var="tfstate_storage_account_name=${TF_BACKEND_STORAGE_ACCOUNT}" \
+            -var="management_subscription_id=${ARM_SUBSCRIPTION_ID}" \
+            -var="alz_platform_sp_object_id=${{ secrets.ALZ_SP_OBJECT_ID }}" \
+            -var='platform_admin_object_ids=${{ secrets.PLATFORM_ADMIN_OBJECT_IDS }}'
+
+  # ── Layer 3b: Connectivity (parallel with management) ───────────────────────
+  apply-connectivity:
+    name: "Apply — Connectivity"
+    runs-on: ubuntu-latest
+    environment: platform-production
+    needs: apply-policy
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ env.ARM_CLIENT_ID }}
+          tenant-id: ${{ env.ARM_TENANT_ID }}
+          subscription-id: ${{ env.ARM_SUBSCRIPTION_ID }}
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_version: "${{ env.TF_VERSION }}" }
+
+      - name: Init & Apply
+        working-directory: platform/connectivity
+        run: |
+          terraform init \
+            -backend-config="storage_account_name=${TF_BACKEND_STORAGE_ACCOUNT}" \
+            -backend-config="resource_group_name=${TF_BACKEND_RG}"
+          terraform apply -auto-approve \
+            -var="tfstate_storage_account_name=${TF_BACKEND_STORAGE_ACCOUNT}" \
+            -var="connectivity_subscription_id=${{ secrets.CONNECTIVITY_SUBSCRIPTION_ID }}" \
+            -var="firewall_tls_cert_secret_id_neu=${{ secrets.FW_TLS_CERT_SECRET_ID_NEU }}" \
+            -var="firewall_tls_cert_secret_id_weu=${{ secrets.FW_TLS_CERT_SECRET_ID_WEU }}"
+
+  # ── Layer 4: Identity ────────────────────────────────────────────────────────
+  apply-identity:
+    name: "Apply — Identity"
+    runs-on: ubuntu-latest
+    environment: platform-production
+    needs: [apply-management, apply-connectivity]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ env.ARM_CLIENT_ID }}
+          tenant-id: ${{ env.ARM_TENANT_ID }}
+          subscription-id: ${{ env.ARM_SUBSCRIPTION_ID }}
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_version: "${{ env.TF_VERSION }}" }
+
+      - name: Init & Apply
+        working-directory: platform/identity
+        run: |
+          terraform init \
+            -backend-config="storage_account_name=${TF_BACKEND_STORAGE_ACCOUNT}" \
+            -backend-config="resource_group_name=${TF_BACKEND_RG}"
+          terraform apply -auto-approve \
+            -var="tfstate_storage_account_name=${TF_BACKEND_STORAGE_ACCOUNT}" \
+            -var="identity_subscription_id=${{ secrets.IDENTITY_SUBSCRIPTION_ID }}" \
+            -var="root_mg_id=${{ secrets.ROOT_MG_ID }}" \
+            -var="alz_platform_sp_object_id=${{ secrets.ALZ_SP_OBJECT_ID }}" \
+            -var='platform_admin_object_ids=${{ secrets.PLATFORM_ADMIN_OBJECT_IDS }}' \
+            -var='break_glass_object_ids=${{ secrets.BREAK_GLASS_OBJECT_IDS }}' \
+            -var="pim_approver_group_id=${{ secrets.PIM_APPROVER_GROUP_ID }}"

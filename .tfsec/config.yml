@@ -1,0 +1,21 @@
+---
+# tfsec configuration — DEY ALZ
+# https://aquasecurity.github.io/tfsec/
+
+severity_overrides:
+  azure-storage-no-public-access: ERROR
+  azure-storage-enforce-https: ERROR
+  azure-storage-use-secure-tls-policy: ERROR
+  azure-keyvault-ensure-key-vault-is-recoverable: ERROR
+  azure-keyvault-no-purge: ERROR
+  azure-network-no-public-ingress: ERROR
+  azure-network-ssh-blocked-from-internet: ERROR
+  azure-network-rdp-blocked-from-internet: ERROR
+  azure-compute-enable-disk-encryption: ERROR
+
+# Exclude bootstrap — different security posture
+exclude_paths:
+  - bootstrap/
+
+# Minimum severity to report (LOW, MEDIUM, HIGH, CRITICAL)
+minimum_severity: MEDIUM

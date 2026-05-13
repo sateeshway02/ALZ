@@ -1,0 +1,99 @@
+################################################################################
+# GitHub Actions — Landing Zone Onboarding
+# Triggered manually (workflow_dispatch) to provision a new workload spoke.
+# Input: workload name, environment, subscription ID, address space.
+################################################################################
+
+name: Landing Zone Onboard
+
+on:
+  workflow_dispatch:
+    inputs:
+      workload_name:
+        description: "Short workload name (e.g. finance, hr)"
+        required: true
+        type: string
+      environment:
+        description: "Environment tier"
+        required: true
+        type: choice
+        options: [prd, qa, uat, stg, dev, tst, sbx]
+      workload_subscription_id:
+        description: "Target subscription ID"
+        required: true
+        type: string
+      spoke_address_space:
+        description: "CIDR for spoke VNet (e.g. 10.10.1.0/24)"
+        required: true
+        type: string
+      location:
+        description: "Azure region"
+        required: false
+        type: choice
+        options: [northeurope, westeurope]
+        default: northeurope
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  TF_VERSION: "1.9.8"
+  ARM_CLIENT_ID: ${{ secrets.ALZ_SP_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ secrets.MANAGEMENT_SUBSCRIPTION_ID }}
+  ARM_USE_OIDC: "true"
+  TF_BACKEND_STORAGE_ACCOUNT: ${{ secrets.TF_BACKEND_STORAGE_ACCOUNT }}
+  TF_BACKEND_RG: "dey-plt-neu-rg-tfstate-01"
+
+jobs:
+  onboard-landing-zone:
+    name: "Onboard ${{ inputs.workload_name }}-${{ inputs.environment }}"
+    runs-on: ubuntu-latest
+    environment: platform-production
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ env.ARM_CLIENT_ID }}
+          tenant-id: ${{ env.ARM_TENANT_ID }}
+          subscription-id: ${{ inputs.workload_subscription_id }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_version: "${{ env.TF_VERSION }}" }
+
+      - name: Run Checkov pre-check
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          config_file: .checkov.yaml
+          directory: landing-zones/corp
+
+      - name: Init Landing Zone
+        working-directory: landing-zones/corp
+        run: |
+          terraform init \
+            -backend-config="storage_account_name=${TF_BACKEND_STORAGE_ACCOUNT}" \
+            -backend-config="resource_group_name=${TF_BACKEND_RG}" \
+            -backend-config="key=${{ inputs.workload_name }}-${{ inputs.environment }}.tfstate"
+
+      - name: Plan
+        working-directory: landing-zones/corp
+        run: |
+          terraform plan \
+            -var="workload_subscription_id=${{ inputs.workload_subscription_id }}" \
+            -var="tfstate_storage_account_name=${TF_BACKEND_STORAGE_ACCOUNT}" \
+            -var="alz_platform_sp_object_id=${{ secrets.ALZ_SP_OBJECT_ID }}" \
+            -var="workload_name=${{ inputs.workload_name }}" \
+            -var="environment=${{ inputs.environment }}" \
+            -var="location=${{ inputs.location }}" \
+            -var="spoke_address_space=${{ inputs.spoke_address_space }}" \
+            -out=tfplan.binary \
+            -no-color
+
+      - name: Apply
+        working-directory: landing-zones/corp
+        run: |
+          terraform apply tfplan.binary

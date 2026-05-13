@@ -1,0 +1,47 @@
+---
+# Checkov configuration — DEY ALZ IaC Security Policy
+# Checks: CIS Azure, NIST 800-53, HIPAA, general Terraform best practices
+
+directory:
+  - "."
+
+framework:
+  - terraform
+
+output:
+  - cli
+  - sarif
+
+# Fail on HIGH and CRITICAL only (MEDIUM are warnings)
+check:
+  - CKV_AZURE_1      # Ensure that Azure NSG does not allow ingress from 0.0.0.0/0 to port 22
+  - CKV_AZURE_2      # Ensure that Azure NSG does not allow ingress from 0.0.0.0/0 to port 3389
+  - CKV_AZURE_3      # Ensure that Azure web application firewall is enabled on App Gateway
+  - CKV_AZURE_13     # Ensure that Azure Key Vault disables public network access
+  - CKV_AZURE_42     # Ensure that Azure Key Vault has purge protection enabled
+  - CKV_AZURE_109    # Ensure that Key Vault allows AzureServices
+  - CKV_AZURE_110    # Ensure that storage accounts disallow public access
+  - CKV_AZURE_33     # Ensure storage account has secure transfer (HTTPS only)
+  - CKV_AZURE_190    # Ensure that Azure Storage has a minimum TLS version of TLS 1.2
+  - CKV_AZURE_44     # Ensure that Storage blob access is set to private
+  - CKV_AZURE_116    # Ensure AKS uses RBAC
+  - CKV_AZURE_117    # Ensure AKS cluster has Network Policy configured
+  - CKV_AZURE_141    # Ensure AKS enables Defender
+  - CKV_AZURE_5      # Ensure Azure SQL Server has "Auditing" set to "On"
+  - CKV_AZURE_23     # Ensure that SQL Server uses TLS 1.2
+  - CKV_AZURE_53     # Ensure that Azure Active Directory authentication is configured for SQL
+  - CKV_AZURE_59     # Ensure that Storage accounts disallow shared key access
+  - CKV_AZURE_206    # Ensure that Storage Accounts use customer-managed key encryption
+  - CKV_AZURE_131    # Ensure Firewall Policy has threat intelligence mode set to Deny
+  - CKV_AZURE_216    # Ensure Firewall Policy uses Premium SKU for IDPS
+
+# Skip specific checks with justification
+skip-check:
+  - CKV_AZURE_206  # CMK for storage optional in non-prod; enforced via policy in prod
+
+# Suppress specific resource paths (e.g. bootstrap tfstate storage)
+skip-path:
+  - "bootstrap/"   # Bootstrap is a one-time run with different security posture
+
+compact: true
+quiet: false

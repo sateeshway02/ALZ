@@ -1,0 +1,11 @@
+output "resource_group_name"       { value = azurerm_resource_group.connectivity.name }
+output "resource_group_id"         { value = azurerm_resource_group.connectivity.id }
+output "vwan_id"                   { value = azurerm_virtual_wan.main.id }
+output "virtual_hub_id"            { value = azurerm_virtual_hub.main.id }
+output "virtual_hub_name"          { value = azurerm_virtual_hub.main.name }
+output "firewall_id"               { value = azurerm_firewall.main.id }
+output "firewall_private_ip"       { value = azurerm_firewall.main.virtual_hub[0].private_ip_address }
+output "firewall_policy_id"        { value = azurerm_firewall_policy.main.id }
+output "express_route_gateway_id"  { value = azurerm_express_route_gateway.main.id }
+output "vpn_gateway_id"            { value = azurerm_vpn_gateway.main.id }
+output "bastion_id"                { value = azurerm_bastion_host.main.id }
